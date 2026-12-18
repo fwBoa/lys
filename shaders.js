@@ -153,7 +153,7 @@ void main(){
 #ifdef DOTS
   // all fragments of a point share one value, so shade it once here instead of once per fragment
   if(uClip>.5 && P.y<0.) gl_Position = vec4(2.,2.,2.,1.);
-  else vCol = petalFace(vec2(u,v), n, P, vec4(gLeaf, gSeed, iSlot.w, gWilt), widthAt(u,r)*iPos.w/max(sc,.01));
+  else vCol = clamp(petalFace(vec2(u,v), n, P, vec4(gLeaf, gSeed, iSlot.w, gWilt), widthAt(u,r)*iPos.w/max(sc,.01)), 0., 6.);
 #endif
 #ifdef PICK
   vId = vec2(iSlot.x+1., iSlot.y+1.); if(gLeaf>.5||fallen>.5) gl_Position = vec4(2,2,2,1);
@@ -213,7 +213,7 @@ vec4 petalFace(vec2 vUV, vec3 N, vec3 vP, vec4 vInfo, float vW){
     a = hue(a, vInfo.z);
     a = mix(a, vec3(.36,.2,.07)*(.6+.6*dot(a,vec3(.4))), wilt*(.5+.4*smoothstep(.4,1.,av+u*.3)));
   }
-  vec3 B = normalize(cross(N,T));
+  vec3 B = cross(N,T); B /= max(length(B), 1e-4);   // can collapse to zero; normalize() would then give a pixel no valid light
   N = normalize(N + (T*(streak-.5)*.22 + B*(noise(vec2(u*40.,v*30.))-.5)*.12)*(1.-.5*leaf) + (T*sg.x+B*sg.y)*spot*.3);
   float nv = max(dot(N,V),0.), nl = dot(N,uSunDir);
 #ifdef SOFT
@@ -250,7 +250,8 @@ void main(){
   float grain = hash2(floor(vUV*vec2(420.,150.))+vInfo.y);
   if(noise(vUV*vec2(38.,15.)+vInfo.y*31.)*.75+grain*.25 > uWeight*1.02) discard;
 #endif
-  o = petalFace(vUV, normalize(vN), vP, vInfo, vW);
+  // one invalid pixel would be spread into a white flash by the glow, so keep every value finite
+  o = clamp(petalFace(vUV, vN/max(length(vN), 1e-4), vP, vInfo, vW), 0., 6.);
 }`;
 const FS_DOT = `precision highp float; flat in vec4 vCol; out vec4 o; void main(){ o = vCol; }`;
 
