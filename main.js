@@ -3,7 +3,7 @@ const $ = id => document.getElementById(id);
 const cv = $('gl'), gl = cv.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' });
 const floatOK = gl && gl.getExtension('EXT_color_buffer_float');
 if (!floatOK) { $('fail').hidden = false; $('ui').hidden = true; throw new Error('WebGL 2 with float targets is unavailable'); }
-const calmMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const calmMotion = matchMedia('(prefers-reduced-motion: reduce)').matches, COARSE = matchMedia('(pointer: coarse)'), SHEET = matchMedia('(max-aspect-ratio: 1/1)'); // same query as the bottom sheet in style.css
 
 /* ---------- small maths ---------- */
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)), mix = (a, b, t) => a + (b - a) * t;
@@ -34,8 +34,9 @@ function program(vs, fs, def = '') {
   return { p, u };
 }
 const C = GLSL_COMMON, M = GLSL_COMMON + GLSL_MOVE;
+const VS_PETAL = M + VS_PETAL_HEAD + VS_PETAL_MAIN, FS_PETAL_FULL = C + PETAL_SHADE + FS_PETAL;
 const P = {
-  petal: program(M + VS_PETAL, C + FS_PETAL), soft: program(M + VS_PETAL, C + FS_PETAL, '#define SOFT\n'), dots: program(M + VS_PETAL, C + FS_PETAL, '#define DOTS\n'), pick: program(M + VS_PETAL, 'precision highp float;' + FS_PICK, '#define PICK\n'),
+  petal: program(VS_PETAL, FS_PETAL_FULL), soft: program(VS_PETAL, FS_PETAL_FULL, '#define SOFT\n'), dots: program(M + VS_PETAL_HEAD + PETAL_SHADE + VS_PETAL_MAIN, FS_DOT, '#define DOTS\n'), pick: program(VS_PETAL, 'precision highp float;' + FS_PICK, '#define PICK\n'),
   stem: program(M + VS_STEM, C + FS_STEM), stamen: program(M + VS_STAMEN, C + FS_STAMEN),
   sky: program(VS_FULL, C + FS_SKY), water: program(C + VS_WATER, C + FS_WATER), mote: program(C + VS_MOTE, C + FS_MOTE), post: program(VS_FULL, C + FS_POST), string: program(M + VS_STRING, C + FS_STRING),
 };
@@ -97,7 +98,22 @@ let dirty = true, time = 20, paused = false, calm = calmMotion ? 1 : 0, stillFor
 
 /* ---------- planting ---------- */
 const strings = mesh(4, [0, 0, 0, 0], null, gl.LINES);
-let flowers = [], heart = [0, 2, 0], rest = [0, 2, 0];
+let flowers = [], heart = [0, 2, 0], rest = [0, 2, 0], fieldFlowers = [], fieldDirty = true, fieldKey = '';
+function updateField() { // skip the field flowers that are behind or far outside the view
+  const { yaw, pitch, hfov, eye } = view, all = Math.abs(pitch) > .4; // looking steeply up or down, nearly everything can be in view if (!eye) return;
+  const key = all + '|' + Math.round(yaw * 80) + '|' + Math.round(hfov * 60) + '|' + Math.round(eye[0] * 8) + '|' + Math.round(eye[2] * 8);
+  if (!fieldDirty && key === fieldKey) return; fieldKey = key; fieldDirty = false;
+  const fp = [], fs = [], ft = [], cy = Math.sin(yaw), cz = Math.cos(yaw);
+  for (const f of fieldFlowers) {
+    const p = f.p, ox = p[0] - eye[0], oz = p[2] - eye[2], fwd = -(ox * cy + oz * cz), right = ox * cz - oz * cy, d = Math.hypot(ox, oz) || 1, R = 2.2 * f.sc + .3;
+    // test the flower's bounding cylinder against the camera's horizontal field of view
+    if (!all && d > R && (fwd < -R || Math.atan2(Math.abs(right), fwd) > hfov + .04 + Math.asin(R / d))) continue;
+    ft.push(...f.st);
+    for (let l = 0; l < 2; l++) for (let q = 0; q < 3; q++) fp.push(...p, f.sc, ...f.ax, f.a * 5 + q * 2.0944 + l * 1.0472, 0, l, rnd(f.i * 6 + l * 3 + q), 0, f.i, 0, 1, f.hu);
+    if (f.near) for (let q = 0; q < 7; q++) fs.push(...p, f.sc, ...f.ax, q * 1.0472 + f.a * 5, +(q === 6), 0, rnd(f.i * 7 + q), 0, f.i, 0, 1, 0);
+  }
+  fill(I.fPetals, fp); fill(I.fStamens, fs); fill(I.fStems, ft);
+}
 /* same sway as the vertex shader, so the camera rides with the flower */
 function swayed(p) {
   const w = now.wind * (calmMotion ? .25 : 1), h = Math.max(p[1] + .4, 0) ** 2 * w, t = time;
@@ -142,15 +158,12 @@ function plant() {
   }
   strings.n = st.length / 4; gl.bindVertexArray(null); gl.bindBuffer(gl.ARRAY_BUFFER, strings.vb); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(st), gl.DYNAMIC_DRAW);
 
-  const fp = [], fs = [], ft = [], N = Math.round(g.field);
-  for (let i = 0; i < N; i++) {
+  fieldFlowers = []; fieldDirty = true;
+  for (let i = 0, N = Math.round(g.field); i < N; i++) {
     const a = i * 2.39996 + rnd(i) * .7, r = 8.2 + 27 * Math.pow((i + .5) / 160, .75) + rnd(i + 11) * 2, h = H * (.5 + .6 * rnd(i + 33)), p = [Math.sin(a) * r, h, -Math.cos(a) * r];
     const ax = axisAt(rnd(i + 5) * 6.28, el + (rnd(i + 6) - .5) * .5), sc = L * (.8 + .35 * rnd(i + 9)), hu = (rnd(i + 14) - .5) * 4.4 * g.kin;
-    ft.push(p[0] + .2, -.3, p[2] + .1, .028, ...add(p, ax, -.6), i, ...p, 1);
-    for (let l = 0; l < 2; l++) for (let q = 0; q < 3; q++) fp.push(...p, sc, ...ax, a * 5 + q * 2.0944 + l * 1.0472, 0, l, rnd(i * 6 + l * 3 + q), 0, i, 0, 1, hu);
-    if (r < 22) for (let q = 0; q < 7; q++) fs.push(...p, sc, ...ax, q * 1.0472 + a * 5, +(q === 6), 0, rnd(i * 7 + q), 0, i, 0, 1, 0);
+    fieldFlowers.push({ p, ax, sc, hu, a, i, near: r < 22, st: [p[0] + .2, -.3, p[2] + .1, .028, ...add(p, ax, -.6), i, ...p, 1] });
   }
-  fill(I.fPetals, fp); fill(I.fStamens, fs); fill(I.fStems, ft);
   rest = add(add(top, ax0, (.32 + .6 * g.tube) * L), norm(cross(ax0, norm(cross([0, 1, 0], ax0)))), .12 * L);
 }
 
@@ -175,43 +188,47 @@ function target(w, h, samples, mips) {
   t.d = rb(w, h, gl.DEPTH_COMPONENT24, samples); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, t.d); return t;
 }
 const drop = t => { if (!t) return; gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fb); gl.deleteFramebuffer(t.ms || null); gl.deleteRenderbuffer(t.c || null); gl.deleteRenderbuffer(t.d); };
-const SAMPLES = Math.min(4, gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA16F, gl.SAMPLES)[0] || 0);
+const SAMPLES = Math.min(2, gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA16F, gl.SAMPLES)[0] || 0);
 function size(w, h) { W = cv.width = w; H = cv.height = h; drop(T.scene); drop(T.ref); T.scene = target(w, h, SAMPLES, true); T.ref = target(Math.ceil(w / 2), Math.ceil(h / 2), 0); }
-function fit() { const d = Math.min(devicePixelRatio || 1, 2), px = innerWidth * innerHeight * d * d, k = d * Math.min(1, Math.sqrt(2.6e6 * quality / px)); size(Math.max(2, Math.round(innerWidth * k)), Math.max(2, Math.round(innerHeight * k))); }
+function fit() { // phones and tablets trade a little pixel density for a steady frame rate
+  const d = Math.min(devicePixelRatio || 1, 2), px = innerWidth * innerHeight * d * d, k = d * Math.min(1, Math.sqrt((COARSE.matches ? 1.6e6 : 2.6e6) * quality / px));
+  const w = Math.max(2, Math.round(innerWidth * k)), h = Math.max(2, Math.round(innerHeight * k)); if (w !== W || h !== H) size(w, h);
+}
 const pickT = (() => { const fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex(1, 1, gl.RGBA8, gl.NEAREST), 0); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, rb(1, 1, gl.DEPTH_COMPONENT24, 0)); return fb; })();
 const pluckData = new Float32Array(16 * 8 * 4), pluckTex = tex(16, 8, gl.RGBA32F, gl.NEAREST);
 
 /* ---------- camera ---------- */
-const cam = { yaw: .25, pitch: .06, dist: 5.9, tYaw: .2, tPitch: .04, tDist: 5.9, look: [0, 1.6, 0], lift: 0, side: 0 };
+const cam = { yaw: .25, pitch: .06, dist: 5.9, tYaw: .2, tPitch: .04, tDist: 5.9, look: [0, 1.6, 0], lift: 0, side: 0, fit: 0 };
 const FAR = 7.6, NEAR = .04;
 let view = {};
 function camera(dt) {
   const k = 1 - Math.exp(-dt * 5); cam.yaw += (cam.tYaw - cam.yaw) * k; cam.pitch += (cam.tPitch - cam.pitch) * k; cam.dist *= (cam.tDist / cam.dist) ** k;
-  const inside = 1 - smooth(.25, 2.6, cam.dist), narrow = Math.max(0, 1 - W / H);
+  const inside = 1 - smooth(.25, 2.6, cam.dist), aspect = W / H;
   const idle = calmMotion ? 0 : Math.sin(time * .11) * .09 * (1 - inside * .6), far = smooth(1.5, 5, cam.dist);
   heart = add(rest, sub(swayed([0, now.height, 0]), [0, now.height, 0]));
   const aim = mix3(heart, [0, now.height * .74 + now.ages * .02, 0], far); cam.look = cam.look.map((x, i) => x + (aim[i] - x) * (1 - Math.exp(-dt * mix(40, 4, far))));
   const y = cam.yaw + idle, p = cam.pitch, dir = [Math.sin(y) * Math.cos(p), Math.sin(p), Math.cos(y) * Math.cos(p)];
-  const dist = cam.dist * (1 + narrow * (.95 + cam.lift * .5) * far), eye = add(cam.look, dir, dist); eye[1] = Math.max(eye[1], .16);
-  const z = norm(sub(eye, cam.look)), x = norm(cross([0, 1, 0], z)), u = cross(z, x), f = 1 / Math.tan((mix(34, 82, inside) * Math.PI / 180) / 2), n = .012 + .05 * (1 - inside), F = 120;
-  const sheet = innerWidth <= 700, shown = !$('panel').hidden; cam.lift += ((shown && sheet ? $('panel').offsetHeight / innerHeight * .75 : 0) - cam.lift) * k; cam.side += ((shown && !sheet ? $('panel').offsetWidth / innerWidth : 0) - cam.side) * k;
+  // on tall screens widen the lens until the whole bouquet fits; with the sheet open, fit it in the space above the controls
+  const sheet = SHEET.matches, shown = !$('panel').hidden, free = sheet && shown ? clamp(1 - $('panel').offsetHeight / innerHeight, .3, 1) : 1, column = shown && !sheet ? $('panel').offsetWidth / innerWidth : 0;
+  const fit = Math.max(1, 1.2 / (aspect * (1 - column)), free < 1 ? .95 / (free - .03) : 0), dist = cam.dist; cam.fit = cam.fit ? cam.fit + (fit - cam.fit) * k : fit;
+  cam.lift += ((free < 1 ? (1 - free) * far : 0) - cam.lift) * k; cam.side += (column - cam.side) * k;
+  const eye = add(cam.look, dir, dist); eye[1] = Math.max(eye[1], .16);
+  const z = norm(sub(eye, cam.look)), x = norm(cross([0, 1, 0], z)), u = cross(z, x), fov = mix(34, 82, inside), wide = mix(1, cam.fit, far), f = 1 / Math.tan((fov * Math.PI / 180) / 2) / wide, n = .012 + .05 * (1 - inside), F = 120;
   const pr = new Float32Array([f * H / W, 0, 0, 0, 0, f, 0, 0, cam.side, -cam.lift, (F + n) / (n - F), -1, 0, 0, 2 * F * n / (n - F), 0]);
   const V = new Float32Array([x[0], u[0], z[0], 0, x[1], u[1], z[1], 0, x[2], u[2], z[2], 0, -dot(x, eye), -dot(u, eye), -dot(z, eye), 1]);
   const VP = mul(pr, V), mir = new Float32Array([1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
-  view = { eye, VP, IVP: invert(VP), RVP: mul(VP, mir), inside, dist, rd: view.rd || [0, 0, -1] };
+  view = { eye, VP, IVP: invert(VP), RVP: mul(VP, mir), inside, dist, wide, yaw: y, pitch: p, hfov: Math.atan((1 + Math.abs(cam.side)) * aspect / f), rd: view.rd || [0, 0, -1] };
 }
 function ray(px, py) { const a = view.IVP, q = [px * 2 - 1, 1 - py * 2, 1, 1], o = [0, 1, 2, 3].map(r => a[r] * q[0] + a[4 + r] * q[1] + a[8 + r] + a[12 + r]); return norm(sub([o[0] / o[3], o[1] / o[3], o[2] / o[3]], view.eye)); }
 
 /* ---------- hand, breath, stillness ---------- */
-const hand = { x: .5, y: .5, has: false, v: [0, 0, 0], push: [0, 0, 0], pv: [0, 0, 0], speed: 0, last: null };
+const hand = { x: .5, y: .5, has: false, speed: 0, last: null };
 const ripples = new Float32Array(32).fill(-99); let rip = 0; const landings = [];
 const ripple = (x, z, t, a) => { ripples.set([x, z, t, a], (rip++ % 8) * 4); };
 function feel(dt) {
   const d = ray(hand.x, hand.y), reach = Math.hypot(...sub(view.eye, heart)), p = add(view.eye, d, Math.max(reach, .25));
   let v = hand.last && hand.has ? sub(p, hand.last).map(x => clamp(x / dt, -6, 6)) : [0, 0, 0]; if (drag.on) v = v.map(x => x * .35); hand.last = p;
   const s = Math.min(Math.hypot(...v), 4); hand.speed += (s - hand.speed) * (1 - Math.exp(-dt * 7));
-  // a loose spring, so petals overshoot and settle after the hand has gone
-  for (let i = 0; i < 3; i++) { const a = v[i] * 5.5 - hand.push[i] * 46 - hand.pv[i] * 4.6; hand.pv[i] += a * dt; hand.push[i] = clamp(hand.push[i] + hand.pv[i] * dt, -.4, .4); }
   stillFor = s > .12 || drag.on ? 0 : stillFor + dt;
   const aim = calmMotion ? 1 : stillFor > 1.6 ? 1 : stillFor > 0 ? calm : 0; calm += (aim - calm) * (1 - Math.exp(-dt * (aim > calm ? .42 : .22)));
   if (d[1] < -.02 && s > 1.2) { const t = -view.eye[1] / d[1], q = add(view.eye, d, t); if (t < reach * .97 && time - (hand.rt || 0) > .35) { hand.rt = time; ripple(q[0], q[2], time, .35); } }
@@ -245,7 +262,7 @@ function use(pr, vals) {
 }
 function world(u, mirror) {
   gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.disable(gl.BLEND);
-  const hi = mirror ? G.petalLo : G.petal, w3 = weight[3], field = u.uDark < .99 || u.uCalm > .3, dots = w3 > .5, part = (mirror ? .2 : 1) * Math.min(1, 30 / Math.max(1, I.petals.n)), g = { ...u, uGrain: w3, uPt: u.uPt * 1.95 };
+  const hi = mirror ? G.petalLo : G.petal, w3 = weight[3], field = u.uDark < .99 || u.uCalm > .3, dots = w3 > .5, part = (mirror ? .2 : 1) * Math.min(1, 30 / Math.max(1, I.petals.n)), g = { ...u, uGrain: w3, uPt: u.uPt * 1.95, uGlow: u.uGlow + .38 * u.uNight }; // points and threads keep a faint light of their own at night
   use(P.stem, g); draw(dots ? G.stemDust : mirror ? G.stemLo : G.stem, I.stems); if (field) draw(G.stemLo, I.fStems);
   use(P.stamen, g); draw(dots ? G.stamenDust : mirror ? G.stamenLo : G.stamen, I.stamens); if (field) draw(G.stamenLo, I.fStamens);
   if (w3 < .99) { use(P.petal, { ...u, uWeight: Math.min(1, (1 - w3) * 1.4) }); draw(hi, I.leaves); }
@@ -255,7 +272,7 @@ function world(u, mirror) {
   if (w3 > .01) {
     use(!mirror && w3 > .985 ? P.dots : P.petal, { ...g, uWeight: w3 }); draw(G.dust, I.petals, part); draw(G.dust, I.leaves, mirror ? .1 : .4); if (field) draw(G.dustLo, I.fPetals, mirror ? .4 : 1);
     if (!mirror) {
-      use(P.petal, { ...u, uWeight: w3 }); draw(G.hairs, I.petals);
+      use(P.petal, { ...u, uWeight: w3, uGlow: g.uGlow }); draw(G.hairs, I.petals);
     }
   }
 }
@@ -274,11 +291,11 @@ function softPetals(u) {
   gl.blendEquation(gl.FUNC_ADD); gl.disable(gl.BLEND); gl.depthMask(true);
 }
 function render() {
-  const g = now, L = light(g.hour), d = view.rd;
-  const pt = H * .0052 * 1.35;
+  updateField();
+  const g = now, L = light(g.hour);
+  const pt = H * .0052 * 1.35 / view.wide;
   const base = frameU = {
     ...L, uEye: view.eye, uT: time, uMist: g.mist, uVP: view.VP, uIVP: view.IVP, uWind: g.wind * (calmMotion ? .25 : 1), uLife: g.life, uCalm: calm, uPluck: pluckTex,
-    uPo: view.eye, uPd: d, uPv: hand.push, uPs: Math.min(hand.speed * .3, .55), uPr: .1 + .075 * Math.min(view.dist, 6),
     uTube: g.tube, uFlare: g.flare, uWidth: g.width, uPoint: g.point, uRuffle: g.ruffle, uTwist: g.twist, uPt: pt, uGrain: 0, uClip: 0,
     cPetal: g.petal, cEdge: g.edge, cThroat: g.throat, cBack: g.back, cSpot: g.spot, cVein: g.vein, cLeaf: g.leaf, cAnther: g.anther, cFil: g.fil,
     uEdgeW: g.edgeW, uThroatS: g.throatS, uSpots: g.spots, uSpotSize: g.spotSize, uVeins: g.veins, uBand: g.band, uSheen: g.sheen, uGlow: g.glow * (.35 + .65 * L.uNight) * 1.3, uTrans: g.trans, uXray: 0,
@@ -299,7 +316,7 @@ function render() {
 }
 
 /* ---------- time ---------- */
-let prev = performance.now(), slow = 0, fastFrames = 0, inkWas = '';
+let prev = performance.now(), slow = 0, warm = 0, pace = .016, paceWas = 0, capped = false, inkWas = '';
 function step(dt) {
   if (!paused) time += dt; let moved = false; const k = calmMotion ? 1 : 1 - Math.exp(-dt * 3.2);
   if (living) {
@@ -321,7 +338,7 @@ const LAYOUT = { height: 1, posture: 1, length: 1, layers: 1, count: 1, ages: 1,
 function ink(L) {
   const m = L.uSkyH.map(x => toS(x)), lum = dot(L.uSkyH, [.2126, .7152, .0722]), key = m.join(' ') + (lum > .2);
   if (key === inkWas) return; inkWas = key;
-  const s = document.documentElement.style; s.setProperty('--mist', m.join(' ')); s.setProperty('--ink', lum > .2 ? '#17152a' : '#ffffff');
+  const s = document.documentElement.style; s.setProperty('--mist', m.join(' ')); s.setProperty('--ink', lum > .2 ? '#17152a' : '#ffffff'); s.setProperty('--veil', lum > .02 ? .34 : .82); const tc = document.querySelector('meta[name=theme-color]'); if (tc) tc.content = '#' + m.map(x => x.toString(16).padStart(2, '0')).join('');
 }
 function loop(t) {
   requestAnimationFrame(loop);
@@ -329,8 +346,20 @@ function loop(t) {
   step(dt); camera(dt); view.rd = feel(dt); const L = render(); ink(L);
   $('name').style.setProperty('--open', Math.round(mix(50, 120, smooth(.02, .5, now.life) * (1 - .6 * smooth(.72, 1, now.life)))) + '%');
   Sound.update(now.hour, hand.speed, now.wind, view.inside);
-  if (document.visibilityState === 'visible' && raw < .2) { slow = raw > .024 ? slow + 1 : Math.max(0, slow - 2); if (slow > 50 && quality > .3) { quality *= .7; slow = 0; fit(); } }
+  // lower the resolution when frames stay slow; skip the first frames, when shaders and textures are still warming up
+  if (document.visibilityState !== 'visible' || raw > .12) { warm = 0; slow = 0; }
+  else if (++warm > 40) {
+    if (raw > .0235) slow++; else slow = Math.max(0, slow - 1);
+    pace += (raw - pace) * .1;
+    if (slow > 20 && !capped) {
+      slow = warm = 0;
+      if (quality > .35) { paceWas ||= pace; quality = Math.max(.35, quality * .7); }
+      else { capped = true; if (pace > paceWas * .85) quality = 1; } // fewer pixels changed nothing: the screen itself is capped, as in low power mode
+      fit();
+    }
+  }
 }
+document.addEventListener('visibilitychange', () => { prev = performance.now(); warm = 0; slow = 0; });
 
 /* ---------- input on the scene ---------- */
 const drag = { on: false, x: 0, y: 0, moved: 0, t: 0 }, touches = new Map(); let pinch = 0;
@@ -360,12 +389,13 @@ const remember = () => { past.push({ ...goal }); if (past.length > 60) past.shif
 const keep = () => { clearTimeout(keep.t); keep.t = setTimeout(() => store.set(encodeGenome(goal)), 300); };
 const say = s => { $('toast').textContent = s; $('toast').classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => $('toast').classList.remove('on'), 2400); };
 function become(g, fromUndo) { if (!fromUndo) remember(); goal = { ...g }; dirty = true; sync(); keep(); }
-function sync() { $('name').value = goal.name; document.title = goal.name || 'Lys'; $('lifeR').value = goal.life; for (const el of $('tray').querySelectorAll('[data-k]')) el.value = goal[el.dataset.k]; for (const b of $('tray').querySelectorAll('[data-m]')) b.setAttribute('aria-pressed', String(+b.dataset.m === goal.matter)); }
+function sync() { $('name').value = goal.name; document.title = goal.name || 'Lys'; $('lifeR').value = goal.life; for (const el of $('tray').querySelectorAll('[data-k]')) el.value = goal[el.dataset.k]; for (const b of $('tray').querySelectorAll('[data-m]')) b.setAttribute('aria-pressed', String(+b.dataset.m === goal.matter)); for (const b of $('tray').querySelectorAll('[data-b]')) { const s = BACKGROUNDS[b.dataset.b][1]; b.setAttribute('aria-pressed', String(s.dark === goal.dark && s.hour === goal.hour)); } }
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
-const TABS = ['Species', 'Material', ...Object.keys(TRAITS)]; let open = '';
+const TABS = ['Species', 'Background', 'Material', ...Object.keys(TRAITS)]; let open = '';
 function showTab(t) { // one thing at a time: the list, or a single section
   const was = open; open = t; const tray = $('tray'); tray.replaceChildren(); $('menu').hidden = !!t; $('section').hidden = !t; $('back').textContent = 'Back'; $('title').textContent = t;
   if (t === 'Species') for (const s of SPECIES) { const g = { ...BASE, ...s }, i = el('i'), b = el('button', { className: 'species' }, i, g.name); i.style.cssText = `--a:${g.edge};--b:${g.petal};--c:${g.throat}`; b.onclick = () => { const n = { ...g }; for (const k of WORLD_KEYS) n[k] = goal[k]; become(n); }; tray.append(b); }
+  else if (t === 'Background') BACKGROUNDS.forEach(([name, scene, c], n) => { const i = el('i'), b = el('button', { className: 'species' }, i, name); i.style.cssText = `--a:${c[0]};--b:${c[1]};--c:${c[2]}`; b.dataset.b = n; b.onclick = () => become({ ...goal, ...scene }); tray.append(b); });
   else if (t === 'Material') for (const [i, m] of MATTERS) { const b = el('button', { textContent: m }); b.dataset.m = i; b.onclick = () => { remember(); goal.matter = i; sync(); keep(); }; tray.append(b); }
   else if (t) for (const [k, label, lo, hi, st] of TRAITS[t]) {
     const colour = lo === undefined, inp = el('input', colour ? { type: 'color' } : { type: 'range', min: lo, max: hi, step: st || (hi - lo) / 400 }); inp.dataset.k = k; inp.value = goal[k]; let held = false;
@@ -387,9 +417,9 @@ const undo = () => { if (past.length) become(past.pop(), true); if (!past.length
 $('share').onclick = async () => { const h = encodeGenome(goal); history.replaceState(null, '', '#' + h); try { await navigator.clipboard.writeText(location.href); say('Link copied'); } catch { say('Copy the link from the address bar'); } };
 $('save').onclick = () => {
   const w = W, h = H, side = cam.side, lift = cam.lift, k = Math.min(3840 / Math.max(w, h), gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) / Math.max(w, h)), hidden = $('panel').hidden;
-  $('panel').hidden = true; cam.side = cam.lift = 0; size(Math.round(w * k), Math.round(h * k)); camera(0); render(); // centred, without the panel's offset
+  $('panel').hidden = true; cam.side = cam.lift = cam.fit = 0; size(Math.round(w * k), Math.round(h * k)); camera(0); render(); // centred, without the panel's offset
   cv.toBlob(b => { if (!b) return say('The image could not be saved. Try again with a smaller window.'); const a = el('a', { href: URL.createObjectURL(b), download: (goal.name.trim() || 'lys').replace(/[^\p{L}\p{N}]+/gu, '-') + '.png' }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); say('Image saved'); }, 'image/png');
-  $('panel').hidden = hidden; cam.side = side; cam.lift = lift; size(w, h); camera(0); render();
+  $('panel').hidden = hidden; cam.side = side; cam.lift = lift; cam.fit = 0; size(w, h); camera(0); render();
 };
 $('sound').onclick = () => { const on = Sound.toggle(); $('sound').textContent = on ? 'Mute' : 'Sound'; };
 addEventListener('keydown', e => {
@@ -403,9 +433,11 @@ addEventListener('keydown', e => {
 /* when nobody is touching anything, only the flower is left */
 let sleepT; function wake() { document.body.classList.remove('idle'); clearTimeout(sleepT); sleepT = setTimeout(() => { if ($('panel').hidden) document.body.classList.add('idle'); }, 4000); }
 for (const t of ['pointermove', 'pointerdown', 'wheel', 'focusin']) addEventListener(t, wake, { passive: true }); wake(); setTimeout(() => $('hint').classList.add('off'), 14000);
-addEventListener('resize', fit); addEventListener('hashchange', () => { const g = decodeGenome(location.hash.slice(1)); if (g) become(g); });
+let fitT; const onResize = () => { clearTimeout(fitT); fitT = setTimeout(fit, 110); };
+addEventListener('resize', onResize); addEventListener('orientationchange', onResize); if (window.visualViewport) visualViewport.addEventListener('resize', onResize);
+addEventListener('hashchange', () => { const g = decodeGenome(location.hash.slice(1)); if (g) become(g); });
 cv.addEventListener('webglcontextlost', e => { e.preventDefault(); setTimeout(() => location.reload(), 600); });
 
-if (matchMedia('(pointer: coarse)').matches) $('hint').textContent = 'Drag to turn, pinch to enter, tap a petal';
+if (COARSE.matches) $('hint').textContent = 'Drag to turn, pinch to enter, tap a petal';
 document.title = goal.name || 'Lys'; sync(); fit(); gl.bindTexture(gl.TEXTURE_2D, pluckTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 16, 8, gl.RGBA, gl.FLOAT, pluckData);
 plant(); camera(.016); requestAnimationFrame(loop);

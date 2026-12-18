@@ -1,5 +1,6 @@
 @font-face { font-family: Anybody; src: url(fonts/Anybody.woff2) format("woff2"); font-weight: 100 900; font-stretch: 50% 150%; font-display: block; }
-:root { --ink: #fff; --mist: 0 0 0; --edge: clamp(18px, 2.2vw, 32px); }
+:root { --veil: .82; --ink: #fff; --mist: 0 0 0; --edge: clamp(18px, 2.2vw, 32px);
+  --left: max(var(--edge), env(safe-area-inset-left)); --right: max(var(--edge), env(safe-area-inset-right)); --foot: max(var(--edge), env(safe-area-inset-bottom)); }
 * { box-sizing: border-box; margin: 0; -webkit-tap-highlight-color: transparent; }
 [hidden] { display: none !important; }
 html, body { height: 100%; overflow: hidden; overscroll-behavior: none; background: rgb(var(--mist)); }
@@ -8,7 +9,7 @@ canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; t
 canvas:active { cursor: grabbing; }
 canvas:focus-visible { box-shadow: inset 0 0 0 2px var(--ink); }
 
-#ui { position: fixed; inset: 0; padding: 0 var(--edge) max(var(--edge), env(safe-area-inset-bottom)); display: grid; grid-template-columns: 1fr auto 1fr; align-items: end; pointer-events: none; transition: opacity .6s; }
+#ui { position: fixed; inset: 0; padding: 0 var(--right) var(--foot) var(--left); display: grid; grid-template-columns: 1fr auto 1fr; align-items: end; pointer-events: none; transition: opacity .6s; }
 #ui :is(button, input, label), #tray { pointer-events: auto; }
 .idle #ui:not(:has(:focus-visible)) { opacity: 0; transition-duration: 1.6s; }
 .idle canvas { cursor: none; }
@@ -16,16 +17,17 @@ canvas:focus-visible { box-shadow: inset 0 0 0 2px var(--ink); }
 /* the name widens as the flower opens */
 #sign { display: grid; justify-items: start; min-width: 0; }
 #name { width: min(100%, 340px); padding: 0; border: 0; border-radius: 0; background: none; color: inherit; font: 300 24px/1.3 Anybody, sans-serif; font-stretch: var(--open, 60%); outline: none; text-overflow: ellipsis; }
-#hint { padding-bottom: 8px; transition: opacity 1s; }
+#hint { padding: 0 12px 8px; text-align: center; text-wrap: balance; transition: opacity 1s; }
 #hint.off { opacity: 0; }
 
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; min-height: 36px; cursor: pointer; text-align: left; white-space: nowrap; touch-action: manipulation; text-underline-offset: .3em; text-decoration-thickness: 1px; }
-button:hover, button[aria-pressed=true], #name:hover, #name:focus { text-decoration-line: underline; text-decoration-thickness: 1px; text-underline-offset: .25em; }
+button[aria-pressed=true], #name:focus { text-decoration-line: underline; text-decoration-thickness: 1px; text-underline-offset: .25em; }
+@media (hover: hover) { :is(button, #name):hover { text-decoration-line: underline; text-decoration-thickness: 1px; text-underline-offset: .25em; } }
 :is(button, input):focus-visible { outline: 1px solid currentColor; outline-offset: 4px; }
 
 #side { justify-self: end; display: grid; justify-items: end; min-width: 0; }
 #panel { width: 250px; padding-bottom: 14px; position: relative; }
-#panel::before { content: ""; position: fixed; inset: 0 0 0 auto; width: 380px; z-index: -1; background: linear-gradient(90deg, transparent, rgb(var(--mist) / .82) 45%); }
+#panel::before { content: ""; position: fixed; inset: 0 0 0 auto; width: 480px; z-index: -1; background: linear-gradient(90deg, transparent, rgb(var(--mist) / calc(var(--veil) * .35)) 25%, rgb(var(--mist) / var(--veil)) 55%); }
 #tabs { display: grid; font-size: 17px; }
 #life { display: flex; align-items: center; gap: 14px; margin: 14px 0 6px; }
 #live { min-width: 32px; }
@@ -36,6 +38,7 @@ button:hover, button[aria-pressed=true], #name:hover, #name:focus { text-decorat
 .slide { display: grid; }
 .colour, .species { display: flex; align-items: center; gap: 12px; min-height: 36px; cursor: pointer; }
 .species i { width: 11px; height: 24px; border-radius: 100% 0; background: linear-gradient(var(--a), var(--b) 62%, var(--c)); }
+[data-b] i { box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 45%, transparent); }
 
 input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; min-width: 60px; height: 26px; margin: 0; background: none; cursor: pointer; touch-action: pan-y; }
 input[type=range]::-webkit-slider-runnable-track { height: 1px; background: color-mix(in srgb, var(--ink) 62%, rgb(var(--mist))); }
@@ -48,19 +51,44 @@ input[type=color] { -webkit-appearance: none; appearance: none; width: 22px; hei
 input[type=color]::-webkit-color-swatch-wrapper { padding: 0; }
 input[type=color]::-webkit-color-swatch, input[type=color]::-moz-color-swatch { border: 0; border-radius: 0; }
 
-#toast { position: fixed; left: 50%; top: var(--edge); translate: -50% 0; opacity: 0; transition: opacity .3s; pointer-events: none; }
+#toast { position: fixed; left: 50%; top: max(var(--edge), env(safe-area-inset-top)); width: max-content; max-width: calc(100% - 2 * var(--edge)); text-align: center; translate: -50% 0; opacity: 0; transition: opacity .3s; pointer-events: none; }
 #toast.on { opacity: 1; }
 #fail { position: fixed; inset: 0; margin: auto; height: fit-content; max-width: 44ch; padding: 24px; font-size: 18px; }
 
-@media (max-width: 700px), (pointer: coarse) { button { min-height: 44px; } input[type=range] { height: 34px; } #name { font-size: 22px; } }
-@media (max-width: 700px) {
+/* fingers need room */
+@media (pointer: coarse) {
+  button, .colour, .species { min-height: 44px; min-width: 44px; }
+  #name { font-size: 22px; line-height: 44px; }
+  input[type=range] { height: 44px; }
+  .slide input { margin-top: -9px; }
+  input[type=range]::-webkit-slider-thumb { width: 20px; height: 20px; margin-top: -10px; }
+  input[type=range]::-moz-range-thumb { width: 20px; height: 20px; }
+  input[type=color] { width: 28px; height: 28px; }
+  #tabs, #head { font-size: 16px; }
+  #back, #live { text-align: right; }
+  #acts { gap: 0; margin: 0 -8px; }
+  #acts button { min-width: 0; padding: 0 8px; }
+  #shape { text-align: right; }
+}
+/* landscape phones and short windows: the column on the right, folded in two */
+@media (max-height: 640px) and (min-aspect-ratio: 1/1) {
+  #panel { width: min(300px, 46vw); padding-bottom: 0; }
+  #tabs { grid-template-columns: 1fr 1fr; }
+  #life { margin: 4px 0 0; }
+  #menu { max-height: calc(100dvh - 44px - var(--foot)); overflow-y: auto; scrollbar-width: none; }
+  #head { margin: 0; }
+  #tray { max-height: calc(100dvh - 100px - var(--foot)); scrollbar-width: thin; }
+}
+/* upright screens: a sheet at the bottom. Same query as SHEET in main.js */
+@media (max-aspect-ratio: 1/1) {
   #ui { grid-template-columns: 1fr auto; align-content: end; }
-  #hint { grid-column: 1 / -1; grid-row: 1; justify-self: center; padding-bottom: 20px; }
-  #ui:has(#panel:not([hidden])) #sign, #ui:has(#panel:not([hidden])) #hint { display: none; }
-  #ui:has(#panel:not([hidden])) #side { grid-column: 1 / -1; justify-self: stretch; }
+  #hint { grid-column: 1 / -1; grid-row: 1; justify-self: center; padding-bottom: 16px; }
+  #ui:has(#panel:not([hidden])) :is(#sign, #hint) { display: none; }
+  #ui:has(#panel:not([hidden])) #side { grid-column: 1 / -1; justify-self: center; width: min(100%, 620px); }
   #panel { width: 100%; padding-bottom: 0; }
-  #panel::before { inset: auto 0 0; width: auto; height: 62vh; background: linear-gradient(transparent, rgb(var(--mist) / .88) 35%); }
+  #panel::before { position: absolute; inset: -70px auto -120px 50%; width: 100vw; translate: -50%; background: linear-gradient(transparent, rgb(var(--mist) / .88) 90px); }
   #tabs { display: flex; flex-wrap: wrap; gap: 0 22px; }
-  #tray { grid-template-columns: 1fr 1fr; gap: 4px 24px; max-height: 38vh; }
+  #life { margin: 4px 0 0; }
+  #tray { grid-template-columns: 1fr 1fr; gap: 4px 24px; max-height: 40dvh; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

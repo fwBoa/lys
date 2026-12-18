@@ -28,19 +28,13 @@ vec3 fog(vec3 c, vec3 P){
 
 const GLSL_MOVE = `
 uniform mat4 uVP;
-uniform float uWind, uLife, uPs, uPr, uPt;
-uniform vec3 uPo, uPd, uPv;
+uniform float uWind, uLife, uPt;
 uniform highp sampler2D uPluck;
 vec3 sway(vec3 p){
   float h = max(p.y+.4, 0.); h = h*h*uWind;
   float a = sin(uT*.8 + p.x*.35 + p.z*.5) + .45*sin(uT*1.9 + p.x*.9);
   float b = sin(uT*.63 + p.z*.4 + 2.) + .4*sin(uT*1.57 + p.x*.5);
   return vec3(a*.032, -abs(a)*.006, b*.026)*h;
-}
-vec3 touchPush(vec3 P, float flex){
-  vec3 q = P - uPo; vec3 d = q - uPd*max(dot(q,uPd),0.);
-  float f = exp(-dot(d,d)/(uPr*uPr))*flex;
-  return P + (uPv + normalize(d+1e-4)*uPs*uPr*.55)*f;
 }
 void basis(vec3 ax, out vec3 X, out vec3 Y){
   X = cross(vec3(0,1,0), ax); if(dot(X,X)<1e-4) X = vec3(1,0,0);
@@ -57,16 +51,19 @@ float lifeOf(float off, float field, float seed){
 }
 `;
 
-const VS_PETAL = `
+const VS_PETAL_HEAD = `
 layout(location=0) in vec4 aUV;      // u, v, jitter, seed
 layout(location=3) in vec4 iPos;     // xyz, scale
 layout(location=4) in vec4 iAxis;    // xyz, azimuth
 layout(location=5) in vec4 iMeta;    // kind (0 petal, 1 leaf), layer, seed, life offset
 layout(location=6) in vec4 iSlot;    // flower, petal, field, hue offset
-uniform float uTube,uFlare,uWidth,uPoint,uRuffle,uTwist,uClip;
+uniform float uTube,uFlare,uWidth,uPoint,uRuffle,uTwist;
 out vec2 vUV; out vec3 vN, vP; out vec4 vInfo; out float vW;
 #ifdef PICK
 flat out vec2 vId;
+#endif
+#ifdef DOTS
+flat out vec4 vCol;
 #endif
 float gB, gWilt, gSeed, gLeaf, gLayer;
 float phiAt(float u){
@@ -99,6 +96,9 @@ vec3 local(float u, float v, float r, float z, float ph){
   k.x += (hash(gSeed+5.)-.5)*.16*u*u*b;
   return vec3(r - cos(ph)*k.y, k.x, z + sin(ph)*k.y);
 }
+`;
+
+const VS_PETAL_MAIN = `
 void main(){
   float u = aUV.x, v = aUV.y;
   gLeaf = iMeta.x; gLayer = iMeta.y; gSeed = iMeta.z;
@@ -144,37 +144,43 @@ void main(){
       } else { P = root + off*smoothstep(11.,14.8,dt); }
     }
   }
-  if(fallen<.5) P = touchPush(P, (gLeaf>.5?.4:1.)*u*u*(1.-iSlot.z));
+#ifndef DOTS
   vUV = vec2(u,v); vN = n; vP = P; vW = widthAt(u,r)*iPos.w/max(sc,.01);
   vInfo = vec4(gLeaf, gSeed, iSlot.w, gWilt);
+#endif
   gl_Position = uVP*vec4(P,1.);
   gl_PointSize = clamp(uPt*(.6+.9*aUV.w)/gl_Position.w, 1., 13.);
+#ifdef DOTS
+  // all fragments of a point share one value, so shade it once here instead of once per fragment
+  if(uClip>.5 && P.y<0.) gl_Position = vec4(2.,2.,2.,1.);
+  else vCol = petalFace(vec2(u,v), n, P, vec4(gLeaf, gSeed, iSlot.w, gWilt), widthAt(u,r)*iPos.w/max(sc,.01));
+#endif
 #ifdef PICK
   vId = vec2(iSlot.x+1., iSlot.y+1.); if(gLeaf>.5||fallen>.5) gl_Position = vec4(2,2,2,1);
 #endif
 }`;
 
-const FS_PETAL = `
-in vec2 vUV; in vec3 vN, vP; in vec4 vInfo; in float vW;
+const PETAL_SHADE = `
 uniform vec3 cPetal,cEdge,cThroat,cBack,cSpot,cVein,cLeaf;
 uniform float uEdgeW,uThroatS,uSpots,uSpotSize,uVeins,uBand,uSheen,uGlow,uTrans,uWeight,uClip,uXray;
-out vec4 o;
 vec3 hue(vec3 c, float a){ float s=sin(a), k=cos(a); vec3 w=vec3(.57735); return max(c*k + cross(w,c)*s + w*dot(w,c)*(1.-k), 0.); }
-void main(){
-#ifndef DOTS
-  if(uClip>.5 && vP.y<0.) discard;
-#endif
+/* the light on one point of a petal; shared by the surface shader and, for points, the vertex shader */
+vec4 petalFace(vec2 vUV, vec3 N, vec3 vP, vec4 vInfo, float vW){
   float u = vUV.x, v = vUV.y, av = abs(v), leaf = vInfo.x, wilt = vInfo.w;
   float grain = hash2(floor(vUV*vec2(420.,150.))+vInfo.y);
-#if !defined(SOFT) && !defined(DOTS)  // DOTS never discards, so the GPU can skip hidden points
-  if(noise(vUV*vec2(38.,15.)+vInfo.y*31.)*.75+grain*.25 > uWeight*1.02) discard;
-#endif
-  vec3 V = normalize(uEye-vP), N = normalize(vN);
+  vec3 V = normalize(uEye-vP);
   float inside = dot(N,V)>0. ? 1. : 0.;    // which face of the petal we see
   if(dot(N,V)<0.) N = -N;
   // veins run along constant v, so they gather at the tip as real lily veins do
   float vv = v*9. + .5*noise(vec2(u*5., v*4.+vInfo.y*9.))*(.3+av);
-  float ln = abs(fract(vv)-.5)*2., aa = fwidth(vv)*2.;
+#ifdef DOTS
+  // the fragments of one point all share the same value, so no screen-space derivative varies across it
+  float aa = 0.; vec3 T = vec3(.57735027);
+#else
+  float aa = fwidth(vv)*2.;
+  vec3 T = normalize(dFdx(vP)*1e2+1e-6);
+#endif
+  float ln = abs(fract(vv)-.5)*2.;
   float vein = smoothstep(.72-aa, 1., ln)*(1.-smoothstep(.35,.9,aa));
   float side = abs(fract(vv*3. + u*16.*sign(v))-.5)*2.;
   vein = max(vein, .35*smoothstep(.86,1.,side)*(1.-smoothstep(.2,.5,aa*2.)));
@@ -207,16 +213,15 @@ void main(){
     a = hue(a, vInfo.z);
     a = mix(a, vec3(.36,.2,.07)*(.6+.6*dot(a,vec3(.4))), wilt*(.5+.4*smoothstep(.4,1.,av+u*.3)));
   }
-  vec3 T = normalize(dFdx(vP)*1e2+1e-6), B = normalize(cross(N,T));
+  vec3 B = normalize(cross(N,T));
   N = normalize(N + (T*(streak-.5)*.22 + B*(noise(vec2(u*40.,v*30.))-.5)*.12)*(1.-.5*leaf) + (T*sg.x+B*sg.y)*spot*.3);
   float nv = max(dot(N,V),0.), nl = dot(N,uSunDir);
 #ifdef SOFT
   // radiograph: density adds up whatever the draw order
   float den = (.16+.11/(nv+.16))*(1.+vein*1.1*(.3+uVeins)+spot*1.6+.6*exp(-v*v/.003))*(.75+.5*smoothstep(.9,1.,av))*uWeight;
   float dep = min(length(vP-uEye)/60.,1.);
-  if(uXray<.5) o = vec4(exp(-den*(1.12-a)*1.5), dep);
-  else o = vec4(a*den*.42*(1.+uGlow), dep);
-  return;
+  if(uXray<.5) return vec4(exp(-den*(1.12-a)*1.5), dep);
+  return vec4(a*den*.42*(1.+uGlow), dep);
 #else
   float occ = leaf>.5 ? .9 : mix(mix(.3,1.,smoothstep(0.,.5,u)), .86, 1.-inside);
   occ *= .8+.2*smoothstep(.0,.35,av+.15*(1.-leaf));
@@ -232,9 +237,22 @@ void main(){
   c += uSheen*(.5+.5*cos(6.283*(vec3(0.,.33,.67)+nv*1.3+u*.5)))*(.06+.6*rim)*(1.-leaf)*(.3+uHor);
   c += a*uGlow*(1.-leaf)*(.35+1.3*vein+.9*exp(-u*4.)+.5*smoothstep(.85,1.,av))*(1.-spot);
   c *= mix(1., .66+.68*grain, uGrain);
-  o = vec4(fog(c, vP), min(length(vP-uEye)/60., 1.));
+  return vec4(fog(c, vP), min(length(vP-uEye)/60., 1.));
 #endif
 }`;
+
+const FS_PETAL = `
+in vec2 vUV; in vec3 vN, vP; in vec4 vInfo; in float vW;
+out vec4 o;
+void main(){
+  if(uClip>.5 && vP.y<0.) discard;
+#ifndef SOFT
+  float grain = hash2(floor(vUV*vec2(420.,150.))+vInfo.y);
+  if(noise(vUV*vec2(38.,15.)+vInfo.y*31.)*.75+grain*.25 > uWeight*1.02) discard;
+#endif
+  o = petalFace(vUV, normalize(vN), vP, vInfo, vW);
+}`;
+const FS_DOT = `precision highp float; flat in vec4 vCol; out vec4 o; void main(){ o = vCol; }`;
 
 const VS_STEM = `
 layout(location=0) in vec2 aT;       // t along, angle around
@@ -294,7 +312,6 @@ void main(){
   mat3 M = mat3(X*cos(iAxis.w)+Y*sin(iAxis.w), -X*sin(iAxis.w)+Y*cos(iAxis.w), A);
   if(aT.z<.5) p = c + (p-c)*mix(.12, 1., smoothstep(.02, .6, distance(iPos.xyz + sway(iPos.xyz) + M*c*iPos.w, uEye)));  // never block the view from inside
   vec3 P = iPos.xyz + sway(iPos.xyz) + M*p*iPos.w; P.y -= w*t*t*.18*iPos.w;
-  P = touchPush(P, t*t*.6*(1.-iSlot.z));
   vN = M*n; vP = P; vI = vec3(aT.z, pis, t);
   gl_Position = uVP*vec4(P,1.); gl_PointSize = clamp(uPt*.8/gl_Position.w, 1., 9.);
 }`;

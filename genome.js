@@ -27,6 +27,15 @@ const TRAITS = {
 };
 const MATTERS = [[3, 'Points and lines'], [2, 'Threads'], [0, 'Silk'], [1, 'X-ray']];
 
+/* One-click scenes: how dark, what hour, and three colours for the swatch. World has the same two as sliders. */
+const BACKGROUNDS = [
+  ['Black', { dark: 1, hour: 12 }, ['#000', '#000', '#000']],
+  ['Dawn', { dark: 0, hour: 6.2 }, ['#6f86bd', '#e9bdb6', '#ffc8a0']],
+  ['Day', { dark: 0, hour: 8.5 }, ['#86b1d6', '#efe2d6', '#fff0d8']],
+  ['Dusk', { dark: 0, hour: 19.8 }, ['#34366f', '#cc6f7e', '#ff8f6c']],
+  ['Night', { dark: 0, hour: 23 }, ['#0d1a38', '#2b4868', '#8fb0ea']],
+];
+
 const BASE = {
   name: 'Regale', matter: 3, life: .5, tube: .42, flare: .46, length: 1.05, width: .25, point: .55, ruffle: .28, twist: .25, layers: 2,
   petal: '#fbf4ee', edge: '#ffffff', throat: '#f2c230', back: '#b0557c', edgeW: .2, throatS: .38, trans: .8, sheen: 0,

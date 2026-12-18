@@ -24,7 +24,6 @@ The code here is written from scratch. Two other influences shaped the rest: tea
 
 | Do this | What happens |
 | --- | --- |
-| Move the pointer | Petals bend away, then spring back |
 | Drag | You turn around the flower |
 | Scroll or pinch | You travel into the flower. Drag again to look out from inside |
 | Click a petal | It falls, floats on the water, and grows back |
@@ -37,8 +36,9 @@ The interface fades when you stop moving. `Space` pauses, `H` opens the controls
 Press **Shape**. Every change morphs the living flower.
 
 - **Species**: eight lilies modelled on real ones, from the trumpet of *Lilium regale* to the curled-back petals of *Lilium martagon*, plus the house lily, Lys.
+- **Background**: black, dawn, day, dusk or night.
 - **Material**: points and lines, threads, silk or X-ray.
-- **Form, Colour, Markings, Heart, Plant, World**: every trait, one slider or colour at a time. Lower **Darkness** in World to bring in daylight, mist and water.
+- **Form, Colour, Markings, Heart, Plant, World**: every trait, one slider or colour at a time. World also sets the exact hour, the mist and the wind.
 - **Life**: from bud to withered. **Play** runs the whole cycle.
 
 **Random** crosses two species, **Link** copies an address that contains your lily, and **Save** exports a 4K image.
